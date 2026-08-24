@@ -1,385 +1,392 @@
+-- Neovim 0.12+ configuration
+-- Languages intentionally supported: Python, C, Lua and C# only.
+-- Keeps the previous Moonfly visual setup, but removes deprecated LSP APIs.
+
 vim.g.mapleader = " "
+vim.g.maplocalleader = " "
+
 vim.opt.number = true
 vim.opt.relativenumber = true
 vim.opt.wrap = false
 vim.opt.tabstop = 4
-vim.opt.expandtab = true
 vim.opt.shiftwidth = 4
+vim.opt.expandtab = true
+vim.opt.smartindent = true
+vim.opt.termguicolors = true
+vim.opt.signcolumn = "yes"
+vim.opt.updatetime = 250
+vim.opt.completeopt = { "menu", "menuone", "noselect" }
 
-local function github(x)
-	return "https://github.com/" .. x
+local function github(repo)
+  return "https://github.com/" .. repo
 end
 
--- Color scheme
+-- ============================================================
+-- Plugins
+-- ============================================================
+
 vim.pack.add({
-	{ src = github("bluz71/vim-moonfly-colors"), name = "moonfly" },
+  { src = github("bluz71/vim-moonfly-colors") },
+
+  { src = github("nvim-lua/plenary.nvim") },
+  { src = github("nvim-telescope/telescope.nvim") },
+  { src = github("nvim-telescope/telescope-fzf-native.nvim") },
+
+  -- Current nvim-treesitter main rewrite; requires Neovim 0.12+.
+  { src = github("nvim-treesitter/nvim-treesitter") },
+
+  -- nvim-lspconfig now supplies server-specific configs for vim.lsp.config().
+  { src = github("neovim/nvim-lspconfig") },
+
+  { src = github("mason-org/mason.nvim") },
+  { src = github("mason-org/mason-lspconfig.nvim") },
+
+  -- Completion
+  { src = github("hrsh7th/nvim-cmp") },
+  { src = github("hrsh7th/cmp-nvim-lsp") },
+  { src = github("hrsh7th/cmp-buffer") },
+  { src = github("hrsh7th/cmp-path") },
+  { src = github("saadparwaiz1/cmp_luasnip") },
+  { src = github("L3MON4D3/LuaSnip") },
+  { src = github("rafamadriz/friendly-snippets") },
+
+  -- Formatting
+  { src = github("stevearc/conform.nvim") },
+
+  -- UI kept from the previous configuration
+  { src = github("nvim-neo-tree/neo-tree.nvim") },
+  { src = github("MunifTanjim/nui.nvim") },
+  { src = github("nvim-tree/nvim-web-devicons") },
+  { src = github("nvim-lualine/lualine.nvim") },
 })
+
+-- ============================================================
+-- Theme / UI
+-- ============================================================
+
 vim.g.moonflyItalics = false
 vim.cmd.colorscheme("moonfly")
 
--- Core plugins (added via runtime pack)
-vim.pack.add({
-	github("nvim-lua/plenary.nvim"),
-	github("nvim-telescope/telescope.nvim"),
-	github("nvim-telescope/telescope-fzf-native.nvim"),
-	github("nvim-treesitter/nvim-treesitter"),
-	github("neovim/nvim-lspconfig"),
-	github("williamboman/mason.nvim"),
-	github("williamboman/mason-lspconfig.nvim"),
-	github("nvimtools/none-ls.nvim"),
-	github("hrsh7th/nvim-cmp"),
-	github("hrsh7th/cmp-nvim-lsp"),
-	github("saadparwaiz1/cmp_luasnip"),
-	github("L3MON4D3/LuaSnip"),
-	github("rafamadriz/friendly-snippets"),
-	github("nvim-neo-tree/neo-tree.nvim"),
-	github("MunifTanjim/nui.nvim"),
-	github("nvim-tree/nvim-web-devicons"),
-	github("nvim-lualine/lualine.nvim"),
+pcall(function()
+  require("lualine").setup({
+    options = {
+      theme = "moonfly",
+      globalstatus = true,
+    },
+  })
+end)
+
+pcall(function()
+  require("neo-tree").setup({
+    filesystem = {
+      filtered_items = {
+        visible = false,
+        never_show_by_pattern = { "*.uid" },
+      },
+    },
+    window = {
+      width = 35,
+    },
+  })
+
+  vim.keymap.set("n", "<C-p>", "<cmd>Neotree filesystem reveal left<CR>",
+    { silent = true, desc = "File tree" })
+end)
+
+pcall(function()
+  local telescope = require("telescope.builtin")
+  vim.keymap.set("n", "<C-e>", telescope.find_files,
+    { silent = true, desc = "Find files" })
+  vim.keymap.set("n", "<leader>fg", telescope.live_grep,
+    { silent = true, desc = "Live grep" })
+end)
+
+-- ============================================================
+-- Treesitter (current main API)
+-- ============================================================
+
+pcall(function()
+  local ts = require("nvim-treesitter")
+
+  ts.setup({})
+
+  -- Install ONLY the requested languages.
+  ts.install({
+    "python",
+    "c",
+    "lua",
+    "c_sharp",
+  })
+end)
+
+-- Treesitter's current main branch uses Neovim's native API.
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = { "python", "c", "lua", "cs" },
+  callback = function(args)
+    pcall(vim.treesitter.start, args.buf)
+
+    -- Native Treesitter folding.
+    vim.opt.foldenable = false
+    vim.opt.foldlevel = 99
+
+    -- Treesitter indentation is requested through the plugin's current API.
+    local ok, ts = pcall(require, "nvim-treesitter")
+    if ok and ts.indentexpr then
+      vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+    end
+  end,
 })
 
--- Telescope mapping
-local ok_telescope, telescope_builtin = pcall(require, "telescope.builtin")
-if ok_telescope then
-	vim.keymap.set("n", "<C-e>", telescope_builtin.find_files, {})
+-- ============================================================
+-- LSP
+-- Neovim 0.11+ native API: vim.lsp.config / vim.lsp.enable
+-- No require("lspconfig").server.setup() and no setup_handlers().
+-- ============================================================
+
+local capabilities = vim.lsp.protocol.make_client_capabilities()
+
+pcall(function()
+  capabilities = require("cmp_nvim_lsp").default_capabilities(capabilities)
+end)
+
+local function on_attach(client, bufnr)
+  local opts = { noremap = true, silent = true, buffer = bufnr }
+
+  vim.keymap.set("n", "K", vim.lsp.buf.hover, opts)
+  vim.keymap.set("n", "gd", vim.lsp.buf.definition, opts)
+  vim.keymap.set("n", "gD", vim.lsp.buf.declaration, opts)
+  vim.keymap.set("n", "gr", vim.lsp.buf.references, opts)
+  vim.keymap.set("n", "gi", vim.lsp.buf.implementation, opts)
+  vim.keymap.set("n", "ga", vim.lsp.buf.code_action, opts)
+  vim.keymap.set("n", "<leader>rn", vim.lsp.buf.rename, opts)
+
+  vim.keymap.set("n", "<leader>f", function()
+    require("conform").format({
+      bufnr = bufnr,
+      async = true,
+      lsp_format = "fallback",
+    })
+  end, opts)
+
+  -- Keep semantic completion active when the LSP attaches.
+  if client.server_capabilities.completionProvider then
+    vim.bo[bufnr].omnifunc = "v:lua.vim.lsp.omnifunc"
+  end
 end
 
--- Neo-tree
-pcall(function()
-	require("neo-tree").setup({ filesystem = {filtered_items = {visible = false, never_show_by_pattern= {"*.uid",},},},window = { width = 35 } })
-	vim.keymap.set("n", "<C-p>", ":Neotree filesystem reveal left<CR>")
-end)
-
--- Lualine
-pcall(function()
-	require("lualine").setup({ options = { theme = "moonfly" } })
-end)
-
--- Treesitter
-pcall(function()
-	require("nvim-treesitter.configs").setup({
-		ensure_installed = { "lua", "python", "c", "cpp", "html", "json", "xml", "sql", "c_sharp", "javascript" },
-		highlight = { enable = true },
-		indent = { enable = true },
-	})
-end)
-
--- Mason + Mason LSPconfig
-pcall(function()
-	require("mason").setup()
-	require("mason-lspconfig").setup({
-		ensure_installed = { "lua_ls", "omnisharp", "clangd", "astro", "html", "cssls" },
-	})
-end)
-
--- lspconfig setup helpers
-local on_attach = function(client, bufnr)
-	local opts = { noremap = true, silent = true, buffer = bufnr }
-	vim.keymap.set("n", "K", vim.lsp.buf.hover, opts)
-	vim.keymap.set("n", "gd", vim.lsp.buf.definition, opts)
-	vim.keymap.set("n", "ga", vim.lsp.buf.code_action, opts)
-	vim.keymap.set("n", "<leader>f", function() vim.lsp.buf.format({ async = true }) end, opts)
-end
-
--- Compatibility shim: ensure older plugins that expect
--- `client._request_name_to_capability` find a mapping.
--- This prevents errors from plugins (e.g. older null-ls) that
--- index that field directly when it's nil.
-vim.api.nvim_create_autocmd("LspAttach", {
-	callback = function(args)
-		local client = vim.lsp.get_client_by_id(args.data.client_id)
-		if not client then
-			return
-		end
-		if client._request_name_to_capability == nil then
-			client._request_name_to_capability = {}
-			local sc = client.server_capabilities or client.resolved_capabilities or {}
-			client._request_name_to_capability["textDocument/formatting"] = sc.documentFormattingProvider == true
-			client._request_name_to_capability["textDocument/rangeFormatting"] = sc.documentRangeFormattingProvider == true
-			client._request_name_to_capability["textDocument/codeAction"] = (sc.codeActionProvider ~= nil and sc.codeActionProvider ~= false)
-			client._request_name_to_capability["textDocument/hover"] = sc.hoverProvider == true
-		end
-	end,
+-- Common defaults for the four allowed language servers.
+vim.lsp.config("*", {
+  capabilities = capabilities,
+  on_attach = on_attach,
 })
 
-local capabilities = nil
-pcall(function()
-	capabilities = require("cmp_nvim_lsp").default_capabilities()
-end)
+-- Lua / Neovim configuration support.
+vim.lsp.config("lua_ls", {
+  settings = {
+    Lua = {
+      runtime = {
+        version = "LuaJIT",
+      },
+      diagnostics = {
+        globals = { "vim", "require" },
+      },
+      workspace = {
+        checkThirdParty = false,
+        library = {
+          vim.env.VIMRUNTIME,
+          vim.fn.stdpath("config"),
+        },
+      },
+      telemetry = {
+        enable = false,
+      },
+    },
+  },
+})
 
-local lspconfig_ok, lspconfig = pcall(require, "lspconfig")
-local ok_mason_lspconfig, mason_lspconfig = pcall(require, "mason-lspconfig")
+-- Python: Pyright gives completion, diagnostics, navigation, types, etc.
+vim.lsp.config("pyright", {
+  settings = {
+    pyright = {
+      disableTaggedHints = true,
+    },
+    python = {
+      analysis = {
+        autoSearchPaths = true,
+        useLibraryCodeForTypes = true,
+        diagnosticMode = "openFilesOnly",
+      },
+    },
+  },
+})
 
-if capabilities then
-	if lspconfig_ok and lspconfig then
-		-- Use lspconfig when available (preserve existing behavior)
-		local function setup_server(server_name)
-			if lspconfig[server_name] then
-				lspconfig[server_name].setup({ on_attach = on_attach, capabilities = capabilities })
-			end
-		end
+-- C: clangd.
+vim.lsp.config("clangd", {
+  cmd = { "clangd", "--background-index" },
+})
 
-		if ok_mason_lspconfig and type(mason_lspconfig.setup_handlers) == "function" then
-			mason_lspconfig.setup_handlers({
-				function(server_name)
-					setup_server(server_name)
-				end,
-				["lua_ls"] = function()
-					if lspconfig.lua_ls then
-						lspconfig.lua_ls.setup({
-							on_attach = on_attach,
-							capabilities = capabilities,
-							settings = {
-								Lua = {
-									runtime = { version = "LuaJIT" },
-									diagnostics = { globals = { "vim" } },
-									workspace = { library = vim.api.nvim_get_runtime_file("", true), checkThirdParty = false },
-									telemetry = { enable = false },
-								},
-							},
-						})
-					end
-				end,
-				["omnisharp"] = function()
-					if lspconfig.omnisharp then
-						lspconfig.omnisharp.setup({ on_attach = on_attach, capabilities = capabilities })
-					end
-				end,
-			})
-		else
-			-- Fallback: mason-lspconfig not available or old version; setup common servers manually
-			local servers = { "lua_ls", "omnisharp", "clangd", "astro", "html", "cssls" }
-			for _, srv in ipairs(servers) do
-				if srv == "lua_ls" and lspconfig.lua_ls then
-					lspconfig.lua_ls.setup({
-						on_attach = on_attach,
-						capabilities = capabilities,
-						settings = {
-							Lua = {
-								runtime = { version = "LuaJIT" },
-								diagnostics = { globals = { "vim" } },
-								workspace = { library = vim.api.nvim_get_runtime_file("", true), checkThirdParty = false },
-								telemetry = { enable = false },
-							},
-						},
-					})
-				else
-					setup_server(srv)
-				end
-			end
-		end
-	else
-		-- lspconfig not available: use builtin `vim.lsp` to start basic clients
-		local servers = { "lua_ls", "omnisharp", "clangd", "astro", "html", "cssls" }
-		local cmd_map = {
-			lua_ls = { "lua-language-server" },
-			omnisharp = { "omnisharp" },
-			clangd = { "clangd" },
-			astro = { "astro-ls", "--stdio" },
-			html = { "html-languageserver", "--stdio" },
-			cssls = { "css-languageserver", "--stdio" },
-		}
-		local ft_map = {
-			lua_ls = { "lua" },
-			omnisharp = { "cs", "csx" },
-			clangd = { "c", "cpp", "objc", "objcpp" },
-			astro = { "astro" },
-			html = { "html" },
-			cssls = { "css", "scss", "less" },
-		}
+-- C#: csharp_ls (csharp-language-server).
+-- It is intentionally used instead of the old OmniSharp configuration.
+vim.lsp.config("csharp_ls", {
+  filetypes = { "cs" },
+})
 
-		local function start_server_vimlsp(name)
-
-			local function find_executable(candidates)
-				for _, n in ipairs(candidates) do
-					if n and n ~= "" then
-						local p = vim.fn.exepath(n)
-						if p and p ~= "" then
-							return p
-						end
-						local mason_bin = vim.fn.stdpath("data") .. "/mason/bin/" .. n
-						if vim.fn.executable(mason_bin) == 1 then
-							return mason_bin
-						end
-					end
-				end
-				return nil
-			end
-
-			local function resolve_cmd(name, spec)
-				spec = spec or { name }
-				local base = tostring(spec[1] or name)
-				local candidates = { base, base:lower() }
-				if #base > 0 then
-					local cap = base:sub(1,1):upper() .. base:sub(2)
-					table.insert(candidates, cap)
-				end
-				if name == "omnisharp" then
-					table.insert(candidates, "OmniSharp")
-					table.insert(candidates, "omnisharp-roslyn")
-				end
-
-				local exe = find_executable(candidates)
-				if not exe then
-					return nil
-				end
-				local final = { exe }
-				for i = 2, #spec do
-					table.insert(final, spec[i])
-				end
-				return final
-			end
-
-			local spec = cmd_map[name] or { name }
-			local cmd = resolve_cmd(name, spec)
-			if not cmd then
-				vim.schedule(function()
-					vim.notify("LSP executable not found for '" .. name .. "'. Skipping start. Install server or ensure it's in PATH (or Mason).", vim.log.levels.WARN)
-				end)
-				return
-			end
-
-			local client_config = {
-				name = name,
-				cmd = cmd,
-				on_attach = on_attach,
-				capabilities = capabilities,
-				filetypes = ft_map[name] or {},
-				root_dir = function()
-					return vim.fn.getcwd()
-				end,
-			}
-			if name == "lua_ls" then
-				client_config.settings = {
-					Lua = {
-						runtime = { version = "LuaJIT" },
-						diagnostics = { globals = { "vim" } },
-						workspace = { library = vim.api.nvim_get_runtime_file("", true), checkThirdParty = false },
-						telemetry = { enable = false },
-					},
-				}
-			end
-
-			local ok, client_id = pcall(vim.lsp.start_client, client_config)
-			if not ok or not client_id then
-				vim.schedule(function()
-					vim.notify("Failed to start LSP client for " .. name .. ". Ensure the server binary is installed and in PATH.", vim.log.levels.WARN)
-				end)
-				return
-			end
-
-			-- Attach to existing buffers that match filetypes
-			for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-				if vim.api.nvim_buf_is_loaded(bufnr) and vim.api.nvim_buf_get_option(bufnr, "buftype") == "" then
-					local bft = vim.api.nvim_buf_get_option(bufnr, "filetype")
-					for _, ft in ipairs(client_config.filetypes) do
-						if bft == ft then
-							pcall(vim.lsp.buf_attach_client, bufnr, client_id)
-							break
-						end
-					end
-				end
-			end
-		end
-
-		for _, srv in ipairs(servers) do
-			start_server_vimlsp(srv)
-		end
-	end
+-- Enable ONLY these four LSP servers.
+for _, server in ipairs({
+  "lua_ls",
+  "pyright",
+  "clangd",
+  "csharp_ls",
+}) do
+  vim.lsp.enable(server)
 end
 
--- none-ls / null-ls compatibility: prefer `none-ls`, fallback to `null-ls`
+-- ============================================================
+-- Mason
+-- Current mason-lspconfig uses automatic_enable and the native
+-- vim.lsp.enable() API; setup_handlers() was removed.
+-- ============================================================
+
 pcall(function()
-	local ok_none, none_ls = pcall(require, "none-ls")
-	local nl = none_ls
-	if not nl then
-		return
-	end
+  require("mason").setup({
+    ui = {
+      border = "rounded",
+    },
+  })
 
-	local function try_get(tbl, ...)
-		local cur = tbl
-		for _, k in ipairs({ ... }) do
-			if type(cur) ~= "table" then
-				return nil
-			end
-			cur = cur[k]
-			if cur == nil then
-				return nil
-			end
-		end
-		return cur
-	end
+  require("mason-lspconfig").setup({
+    ensure_installed = {
+      "lua_ls",
+      "pyright",
+      "clangd",
+      "csharp_ls",
+    },
 
-	local clang = try_get(nl, "builtins", "formatting", "clang_format")
-	local stylua = try_get(nl, "builtins", "formatting", "stylua")
-	local sources = {}
-	if clang then
-		table.insert(sources, clang)
-	end
-	if stylua then
-		table.insert(sources, stylua)
-	end
-
-	if #sources > 0 and type(nl.setup) == "function" then
-		nl.setup({ sources = sources })
-	end
+    -- Do not enable unrelated servers installed by Mason.
+    automatic_enable = {
+      "lua_ls",
+      "pyright",
+      "clangd",
+      "csharp_ls",
+    },
+  })
 end)
 
--- LuaSnip optional dependency check (some snippets/features require `jsregexp`)
-local has_jsregexp = pcall(require, "jsregexp")
-if not has_jsregexp then
-    vim.schedule(function()
-        vim.notify("Optional module 'jsregexp' not found. Install it (e.g., via luarocks) if LuaSnip raises errors.", vim.log.levels.WARN)
-    end)
-end
+-- ============================================================
+-- Completion / autocomplete
+-- ============================================================
 
--- nvim-cmp + luasnip configuration
 pcall(function()
-	local cmp = require("cmp")
-	local luasnip = require("luasnip")
-	require("luasnip.loaders.from_vscode").lazy_load()
+  local cmp = require("cmp")
+  local luasnip = require("luasnip")
 
-	cmp.setup({
-		snippet = {
-			expand = function(args)
-				require("luasnip").lsp_expand(args.body)
-			end,
-		},
-		mapping = cmp.mapping.preset.insert({
-			["<C-b>"] = cmp.mapping.scroll_docs(-4),
-			["<C-f>"] = cmp.mapping.scroll_docs(4),
-			["<C-Space>"] = cmp.mapping.complete(),
-			["<C-e>"] = cmp.mapping.abort(),
-			["<CR>"] = cmp.mapping.confirm({ select = true }),
-			["<Tab>"] = cmp.mapping(function(fallback)
-				if cmp.visible() then
-					cmp.select_next_item()
-				elseif luasnip.expand_or_jumpable() then
-					luasnip.expand_or_jump()
-				else
-					fallback()
-				end
-			end, { "i", "s" }),
-			["<S-Tab>"] = cmp.mapping(function(fallback)
-				if cmp.visible() then
-					cmp.select_prev_item()
-				elseif luasnip.jumpable(-1) then
-					luasnip.jump(-1)
-				else
-					fallback()
-				end
-			end, { "i", "s" }),
-		}),
-		sources = cmp.config.sources({ { name = "nvim_lsp" }, { name = "luasnip" } }, { { name = "buffer" } }),
-		window = { completion = cmp.config.window.bordered(), documentation = cmp.config.window.bordered() },
-	})
+  require("luasnip.loaders.from_vscode").lazy_load()
+
+  cmp.setup({
+    snippet = {
+      expand = function(args)
+        luasnip.lsp_expand(args.body)
+      end,
+    },
+
+    completion = {
+      autocomplete = {
+        cmp.TriggerEvent.TextChanged,
+        cmp.TriggerEvent.InsertEnter,
+      },
+    },
+
+    mapping = cmp.mapping.preset.insert({
+      ["<C-b>"] = cmp.mapping.scroll_docs(-4),
+      ["<C-f>"] = cmp.mapping.scroll_docs(4),
+      ["<C-Space>"] = cmp.mapping.complete(),
+      ["<C-e>"] = cmp.mapping.abort(),
+
+      ["<CR>"] = cmp.mapping.confirm({
+        behavior = cmp.ConfirmBehavior.Replace,
+        select = false,
+      }),
+
+      ["<Tab>"] = cmp.mapping(function(fallback)
+        if cmp.visible() then
+          cmp.select_next_item()
+        elseif luasnip.expand_or_jumpable() then
+          luasnip.expand_or_jump()
+        else
+          fallback()
+        end
+      end, { "i", "s" }),
+
+      ["<S-Tab>"] = cmp.mapping(function(fallback)
+        if cmp.visible() then
+          cmp.select_prev_item()
+        elseif luasnip.jumpable(-1) then
+          luasnip.jump(-1)
+        else
+          fallback()
+        end
+      end, { "i", "s" }),
+    }),
+
+    sources = cmp.config.sources(
+      {
+        { name = "nvim_lsp" },
+        { name = "luasnip" },
+      },
+      {
+        { name = "path" },
+        { name = "buffer" },
+      }
+    ),
+
+    window = {
+      completion = cmp.config.window.bordered(),
+      documentation = cmp.config.window.bordered(),
+    },
+  })
 end)
 
--- Small helper: map F to format (global fallback)
-vim.keymap.set("n", "F", function() pcall(vim.lsp.buf.format) end, { noremap = true, silent = true })
--- Save automatic
+-- ============================================================
+-- Formatting
+-- Conform uses external formatters when installed.
+-- LSP formatting is the fallback.
+-- ============================================================
+
+pcall(function()
+  require("conform").setup({
+    formatters_by_ft = {
+      lua = { "stylua" },
+      python = { "ruff_format", "black", stop_after_first = true },
+      c = { "clang_format" },
+      cs = { "csharpier" },
+    },
+
+    default_format_opts = {
+      lsp_format = "fallback",
+    },
+
+    format_on_save = {
+      timeout_ms = 1000,
+      lsp_format = "fallback",
+    },
+  })
+end)
+
+-- Manual formatting fallback.
+vim.keymap.set("n", "F", function()
+  require("conform").format({
+    async = true,
+    lsp_format = "fallback",
+  })
+end, { noremap = true, silent = true, desc = "Format buffer" })
+
+-- ============================================================
+-- Save
+-- ============================================================
+
 vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
   pattern = { "*" },
-  command = "silent! wall",
-  nested = true,
+  callback = function()
+    pcall(vim.cmd, "silent! wall")
+  end,
 })
